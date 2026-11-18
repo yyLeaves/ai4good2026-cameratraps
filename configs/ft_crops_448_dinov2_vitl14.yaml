@@ -1,0 +1,42 @@
+# ft_crops_dinov2_vitl14.yaml at 448 px input instead of 224 (NOT the 224 px used everywhere else):
+# the crops are 448 px squares, so this is every pixel they hold. Full-frame fallbacks come from the
+# 448 px images. Gradient checkpointing and 4 micro-batches per step for memory (no effect on
+# results).
+
+split: official_ood
+seed: 0
+
+model: vit_large_patch14_dinov2.lvd142m
+pretrained: true
+model_kwargs:
+  img_size: 448              # timm resamples the 518px position embedding once at load
+
+lr: 0.00001                  # backbone 1e-5
+head_lr_mult: 10             # fresh head at 1e-4
+crops: crops_s448            # train: every box >= 0.6; val/test: the top box
+weight_decay: 0.05
+wd_skip_1d: true
+lr_schedule: cosine
+warmup_steps: 500
+grad_clip: 1.0
+grad_checkpointing: true    # no effect on results
+accum_steps: 4              # batch of 128 in 4 micro-batches: same update
+
+min_per_camera: 10
+min_cameras: 5
+
+size: 448
+height: 448                  # full-frame fallbacks from images_h448
+image_dir: null
+epochs: 10                    # as fast.yaml, so the ResNet rows compare directly
+batch_size: 128
+
+amp: true
+num_workers: 8
+device: null
+verbose: true
+pred_dir: results/preds
+log_dir: logs
+
+wandb: false
+wandb_project: ai4good-iwildcam

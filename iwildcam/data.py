@@ -553,8 +553,27 @@ def unlabelled_frames(task: Task, cameras=None, size: int = 448,
     return UnlabelledDataset(task.image_dir, list(e["file_name"]), transform, size)
 
 
+class LowResolution:
+    """With probability `p`, shrink a square image to a side drawn uniformly from
+    `[lo, hi]` pixels; the pipeline's resize then scales it back up.
+
+    Imitates a small, distant animal, whose box has fewer pixels in the photo than the model
+    input. Only square images are touched: box crops are square, full frames never are.
+    """
+
+    def __init__(self, p: float, lo: int, hi: int):
+        self.p, self.lo, self.hi = p, lo, hi
+
+    def __call__(self, im: Image.Image) -> Image.Image:
+        if im.width != im.height or torch.rand(()) >= self.p:
+            return im
+        side = int(torch.randint(self.lo, self.hi + 1, ()))
+        return im.resize((side, side), Image.BILINEAR) if side < im.width else im
+
+
 def build_transform(size: int, train: bool = False, mean=IMAGENET_MEAN,
-                    std=IMAGENET_STD, randaugment=None, grayscale: float = 0.0) -> v2.Compose:
+                    std=IMAGENET_STD, randaugment=None, grayscale: float = 0.0,
+                    lowres=None) -> v2.Compose:
     """The image pipeline: a PIL image in, a normalised `(3, size, size)` tensor out.
 
     Augmentation goes here. Only a random horizontal flip is applied, and only when
@@ -572,6 +591,8 @@ def build_transform(size: int, train: bool = False, mean=IMAGENET_MEAN,
         grayscale: probability of turning a train image gray (3 channels kept). Night frames
             are infrared gray, and several species are seen mostly in colour in train but gray
             in test.
+        lowres: `(p, lo, hi)` for `LowResolution`, train only: box crops shrunk to lo..hi
+            pixels before the resize, as small animals are on new cameras.
 
     Returns:
         A `v2.Compose` transform.
@@ -583,6 +604,7 @@ def build_transform(size: int, train: bool = False, mean=IMAGENET_MEAN,
         num_ops, magnitude = randaugment
         aug.append(v2.RandAugment(num_ops=num_ops, magnitude=magnitude, num_magnitude_bins=11))
     return v2.Compose([
+        *([LowResolution(*lowres)] if train and lowres else []),
         v2.Resize((size, size), interpolation=v2.InterpolationMode.BILINEAR),
         *aug,
         v2.ToImage(),                              # PIL -> uint8 tensor, (3, H, W)

@@ -1,0 +1,44 @@
+# ft_crops_dinov2_vitl14.yaml with box crops shrunk at random during training: on the new test
+# cameras 35 % of the box crops are under 224 px in the photo (train 21 %) and those frames are the
+# least accurate, while a 336 px input did not help them. Half of the train crops are shrunk to a
+# side drawn from 32..224 px before the usual 224 px resize. Same 224 px input; gradient
+# checkpointing and 4 micro-batches per step for memory (no effect on results).
+
+split: official_ood
+seed: 0
+
+model: vit_large_patch14_dinov2.lvd142m
+pretrained: true
+model_kwargs:
+  img_size: 224              # timm resamples the 518px position embedding once at load
+
+lr: 0.00001                  # backbone 1e-5
+head_lr_mult: 10             # fresh head at 1e-4
+crops: crops_s448            # train: every box >= 0.6; val/test: the top box
+weight_decay: 0.05
+wd_skip_1d: true
+lr_schedule: cosine
+warmup_steps: 500
+grad_clip: 1.0
+lowres: [0.5, 32, 224]      # (p, smallest, largest side in px)
+grad_checkpointing: true    # no effect on results
+accum_steps: 4              # batch of 128 in 4 micro-batches: same update
+
+min_per_camera: 10
+min_cameras: 5
+
+size: 224
+height: 224
+image_dir: null
+epochs: 10                    # as fast.yaml, so the ResNet rows compare directly
+batch_size: 128
+
+amp: true
+num_workers: 8
+device: null
+verbose: true
+pred_dir: results/preds
+log_dir: logs
+
+wandb: false
+wandb_project: ai4good-iwildcam

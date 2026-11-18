@@ -227,7 +227,7 @@ def run_fold(cfg: dict) -> dict:
     # Normalise with the backbone's own constants (ImageNet's for ResNets, as before).
     size = cfg.get("size", 448)
     train_tf = build_transform(size, True, model.mean, model.std, cfg.get("randaugment"),
-                               cfg.get("grayscale", 0.0))
+                               cfg.get("grayscale", 0.0), cfg.get("lowres"))
     train_ds = None
     if cfg.get("bg_swap"):        # paste the crops onto empty frames
         bs = cfg["bg_swap"]       # target: the val + test cameras'; train: the train cameras'
@@ -256,6 +256,7 @@ def run_fold(cfg: dict) -> dict:
     best, best_state = {"macro_f1_present": -1.0}, None
     hist = []
     verbose = cfg.get("verbose", True)
+    accum = cfg.get("accum_steps", 1)     # micro-batches per step: same update, less memory
     for epoch in range(1, cfg["epochs"] + 1):
         epoch_started = time.time()
         model.train()
@@ -265,10 +266,13 @@ def run_fold(cfg: dict) -> dict:
         for xb, yb, domain in bar:
             xb = xb.to(device, non_blocking=True)
             yb = yb.to(device, non_blocking=True)
-            with torch.autocast("cuda", dtype=AMP_DTYPE, enabled=amp):
-                loss = crit(model(xb), yb)
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            loss = 0.0
+            for xc, yc in zip(xb.chunk(accum), yb.chunk(accum)):
+                with torch.autocast("cuda", dtype=AMP_DTYPE, enabled=amp):
+                    part = crit(model(xc), yc) * (len(yc) / len(yb))
+                part.backward()
+                loss += part.detach()
             if cfg.get("grad_clip"):
                 nn.utils.clip_grad_norm_(model.parameters(), cfg["grad_clip"])
             opt.step()
