@@ -88,6 +88,7 @@ def main() -> None:
     ap.add_argument("--conf", type=float, default=0.6, help="minimum box confidence")
     ap.add_argument("--workers", type=int, default=min(16, os.cpu_count() or 8))
     ap.add_argument("--limit", type=int, default=0, help="only the first N frames (a test)")
+    ap.add_argument("--out", help="folder name under data/; default crops_s<size>")
     a = ap.parse_args()
 
     src_dir = find_images(a.source.expanduser())
@@ -97,7 +98,7 @@ def main() -> None:
     meta = meta[(meta["category"] != "empty") & meta["image_id"].isin(boxes)]
     if a.limit:
         meta = meta.head(a.limit)
-    out = DATA / f"crops_s{a.size}"
+    out = DATA / (a.out or f"crops_s{a.size}")
     out.mkdir(parents=True, exist_ok=True)
 
     rows, todo = [], []
