@@ -138,6 +138,7 @@ iwildcam/            the code you will modify
   data.py            task loading, the class filter, the two folds, image reading
   models.py          ResNetClassifier, features(), logits()
   train.py           training loop, evaluation, CLI
+  contrastive.py     SupCon term (config `supcon`) and class-balanced weights (`cb_beta`)
   train_utils.py     run keys, per-run log file, W&B, resume, config reading
   summarise.py       flattens your runs into CSVs to analyse
   posthoc.py         flip TTA, sequence / burst averaging (over boxed frames for box models)
