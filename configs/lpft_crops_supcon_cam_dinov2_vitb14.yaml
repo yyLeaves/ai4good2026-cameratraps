@@ -19,6 +19,7 @@ supcon:
   weight: 0.5
   tau: 0.1
 lp_init: true               # LP stage before fine-tuning
+grad_checkpointing: true     # memory only
 lr_schedule: cosine
 warmup_steps: 300
 grad_clip: 1.0

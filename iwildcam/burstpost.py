@@ -85,12 +85,13 @@ def methods(d: dict, prior: np.ndarray, a: float, tau: float, b: float) -> dict[
             "model-confidence weighting": burst_mean(p, inv, box * p.max(1) ** b)}
 
 
-def load_part(configs: list[str], split: str | None, part: str, ckpt_dir: str):
+def load_part(configs: list[str], split: str | None, part: str, ckpt_dir: str,
+              seed: int | None = None):
     """Mean flip-TTA probabilities of the configs on `part` ("val" or "test"), plus the box
     mask, burst index, MegaDetector confidence and repeat counts the methods need."""
     ps, ref = [], None
     for config in configs:
-        cfg, task, fold, lp = cached_log_probs(config, split, 1.0, ckpt_dir)
+        cfg, task, fold, lp = cached_log_probs(config, split, 1.0, ckpt_dir, seed)
         ids = task.df["image_id"].to_numpy()[fold[part]]
         assert ref is None or (ids == ref).all(), "configs must score the same images"
         ref = ids
@@ -125,13 +126,15 @@ def main() -> None:
     ap.add_argument("--config", nargs="+", required=True,
                     help="box-model configs; several are averaged")
     ap.add_argument("--split", help="override the configs' split (random_burst = ID)")
+    ap.add_argument("--seed", type=int, help="override the configs' seed")
     ap.add_argument("--out", type=Path, help="default results/burstpost/<config stems>-<split>")
     ap.add_argument("--ckpt-dir", default="../checkpoints")
     a = ap.parse_args()
-    v, prior, _, split = load_part(a.config, a.split, "val", a.ckpt_dir)
-    t, _, task, _ = load_part(a.config, a.split, "test", a.ckpt_dir)
+    v, prior, _, split = load_part(a.config, a.split, "val", a.ckpt_dir, a.seed)
+    t, _, task, _ = load_part(a.config, a.split, "test", a.ckpt_dir, a.seed)
     stems = "+".join(Path(c).stem for c in a.config)
-    out = a.out or RESULTS / "burstpost" / f"{stems}-{split}"
+    seed = f"-seed{a.seed}" if a.seed is not None else ""
+    out = a.out or RESULTS / "burstpost" / f"{stems}-{split}{seed}"
     chosen = choose_on_val(v, prior)
     names = np.array(task.classes)
     y, inv, df = t["y"], t["inv"], t["df"]

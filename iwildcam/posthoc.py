@@ -120,9 +120,10 @@ def macro_f1(y_true, y_pred) -> float:
     return f1_score(y_true, y_pred, average="macro", labels=np.unique(y_true))
 
 
-def cached_log_probs(config: str, split: str | None, alpha: float, ckpt_dir: str):
+def cached_log_probs(config: str, split: str | None, alpha: float, ckpt_dir: str,
+                     seed: int | None = None):
     """`(cfg, task, fold, log_probs)` of a trained model on val and test, cached on disk."""
-    cfg = load_config(config, {"split": split})
+    cfg = load_config(config, {"split": split, "seed": seed})
     task = load_task(cfg.get("min_per_camera", 10), cfg.get("min_cameras", 5),
                      image_dir=cfg.get("image_dir") or image_dir_for(cfg["height"]),
                      require_files=True)
@@ -145,6 +146,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--config", required=True)
     ap.add_argument("--split", help="override the config's split")
+    ap.add_argument("--seed", type=int, help="override the config's seed")
     ap.add_argument("--alpha", type=float, default=1.0, help="WiSE-FT weight of the fine-tuned model")
     ap.add_argument("--full-config", help="a full-image model to fuse with (--config the box model)")
     ap.add_argument("--full-alpha", type=float, default=1.0, help="WiSE-FT weight for --full-config")
@@ -152,7 +154,7 @@ def main() -> None:
                     help="weight of the box model in the fusion (their bbox_model_weight)")
     ap.add_argument("--ckpt-dir", default="../checkpoints")
     a = ap.parse_args()
-    cfg, task, fold, lp = cached_log_probs(a.config, a.split, a.alpha, a.ckpt_dir)
+    cfg, task, fold, lp = cached_log_probs(a.config, a.split, a.alpha, a.ckpt_dir, a.seed)
     y = {s: task.y[fold[s]] for s in ("val", "test")}
     seq = {s: task.df["seq_id"].to_numpy()[fold[s]] for s in ("val", "test")}
     burst = {s: task.df["burst_id"].to_numpy()[fold[s]] for s in ("val", "test")}
