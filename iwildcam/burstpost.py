@@ -86,12 +86,12 @@ def methods(d: dict, prior: np.ndarray, a: float, tau: float, b: float) -> dict[
 
 
 def load_part(configs: list[str], split: str | None, part: str, ckpt_dir: str,
-              seed: int | None = None):
+              seed: int | None = None, alpha: float = 1.0):
     """Mean flip-TTA probabilities of the configs on `part` ("val" or "test"), plus the box
     mask, burst index, MegaDetector confidence and repeat counts the methods need."""
     ps, ref = [], None
     for config in configs:
-        cfg, task, fold, lp = cached_log_probs(config, split, 1.0, ckpt_dir, seed)
+        cfg, task, fold, lp = cached_log_probs(config, split, alpha, ckpt_dir, seed)
         ids = task.df["image_id"].to_numpy()[fold[part]]
         assert ref is None or (ids == ref).all(), "configs must score the same images"
         ref = ids
@@ -127,11 +127,12 @@ def main() -> None:
                     help="box-model configs; several are averaged")
     ap.add_argument("--split", help="override the configs' split (random_burst = ID)")
     ap.add_argument("--seed", type=int, help="override the configs' seed")
+    ap.add_argument("--alpha", type=float, default=1.0, help="WiSE-FT weight of the fine-tuned model")
     ap.add_argument("--out", type=Path, help="default results/burstpost/<config stems>-<split>")
     ap.add_argument("--ckpt-dir", default="../checkpoints")
     a = ap.parse_args()
-    v, prior, _, split = load_part(a.config, a.split, "val", a.ckpt_dir, a.seed)
-    t, _, task, _ = load_part(a.config, a.split, "test", a.ckpt_dir, a.seed)
+    v, prior, _, split = load_part(a.config, a.split, "val", a.ckpt_dir, a.seed, a.alpha)
+    t, _, task, _ = load_part(a.config, a.split, "test", a.ckpt_dir, a.seed, a.alpha)
     stems = "+".join(Path(c).stem for c in a.config)
     seed = f"-seed{a.seed}" if a.seed is not None else ""
     out = a.out or RESULTS / "burstpost" / f"{stems}-{split}{seed}"
