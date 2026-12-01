@@ -121,7 +121,7 @@ def macro_f1(y_true, y_pred) -> float:
 
 
 def cached_log_probs(config: str, split: str | None, alpha: float, ckpt_dir: str,
-                     seed: int | None = None):
+                     seed: int | None = None, batch_size: int = 128):
     """`(cfg, task, fold, log_probs)` of a trained model on val and test, cached on disk."""
     cfg = load_config(config, {"split": split, "seed": seed})
     task = load_task(cfg.get("min_per_camera", 10), cfg.get("min_cameras", 5),
@@ -136,7 +136,7 @@ def cached_log_probs(config: str, split: str | None, alpha: float, ckpt_dir: str
         return cfg, task, fold, dict(np.load(cache))
     model = load_trained(cfg, task, ckpt_dir, alpha).cuda().eval()
     lp = {f"{s}{'_flip' if f else ''}": log_probs(model, task, fold[s], cfg.get("size", 448), f,
-                                                  num_workers=cfg.get("num_workers", 8))
+                                                  batch_size, cfg.get("num_workers", 8))
           for s in ("val", "test") for f in (False, True)}
     np.savez_compressed(cache, **lp)
     return cfg, task, fold, lp
@@ -147,6 +147,7 @@ def main() -> None:
     ap.add_argument("--config", required=True)
     ap.add_argument("--split", help="override the config's split")
     ap.add_argument("--seed", type=int, help="override the config's seed")
+    ap.add_argument("--batch-size", type=int, default=128, help="inference batch size")
     ap.add_argument("--alpha", type=float, default=1.0, help="WiSE-FT weight of the fine-tuned model")
     ap.add_argument("--full-config", help="a full-image model to fuse with (--config the box model)")
     ap.add_argument("--full-alpha", type=float, default=1.0, help="WiSE-FT weight for --full-config")
@@ -154,7 +155,8 @@ def main() -> None:
                     help="weight of the box model in the fusion (their bbox_model_weight)")
     ap.add_argument("--ckpt-dir", default="../checkpoints")
     a = ap.parse_args()
-    cfg, task, fold, lp = cached_log_probs(a.config, a.split, a.alpha, a.ckpt_dir, a.seed)
+    cfg, task, fold, lp = cached_log_probs(a.config, a.split, a.alpha, a.ckpt_dir, a.seed,
+                                           a.batch_size)
     y = {s: task.y[fold[s]] for s in ("val", "test")}
     seq = {s: task.df["seq_id"].to_numpy()[fold[s]] for s in ("val", "test")}
     burst = {s: task.df["burst_id"].to_numpy()[fold[s]] for s in ("val", "test")}
