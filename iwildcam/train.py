@@ -40,6 +40,7 @@ from .contrastive import BATCHES, cb_weights, projection_head, supcon
 from .data import (BackgroundSwapDataset, ImageDataset, build_transform, class_texts, crop_task,
                    image_dir_for, load_fold, load_task, make_loaders)
 from .models import build_model
+from .swad import LossValley, ParameterAverage
 from .train_utils import (JSONL, PRED_DIR, RESULTS, config_key, find_result, fmt_secs,
                           group_name, load_config, per_camera_scores, progress, run_key,
                           run_name, set_seed, tee_console, wandb_run)
@@ -66,15 +67,17 @@ def evaluate(model: nn.Module, loader, device: str, n_classes: int,
         desc: label for a progress bar over the batches. None means no bar.
 
     Returns:
-        Dict with `accuracy`, `macro_f1`, `macro_f1_present`, and the `pred` and `true`
-        arrays.
+        Dict with `accuracy`, `macro_f1`, `macro_f1_present`, the mean cross-entropy
+        `loss`, and the `pred` and `true` arrays.
     """
     model.eval()
-    preds, trues = [], []
+    preds, trues, loss_sum = [], [], 0.0
     for xb, yb, _domain in progress(loader, desc):
         xb = xb.to(device, non_blocking=True)
         with torch.autocast("cuda", dtype=AMP_DTYPE, enabled=amp):
             logits = model(xb)
+        loss_sum += float(nn.functional.cross_entropy(
+            logits.float(), yb.to(logits.device), reduction="sum"))
         preds.append(logits.float().argmax(1).cpu().numpy())
         trues.append(yb.numpy())
     p, t = np.concatenate(preds), np.concatenate(trues)
@@ -95,6 +98,7 @@ def evaluate(model: nn.Module, loader, device: str, n_classes: int,
                          f1_score(t, p, average=None, labels=labels, zero_division=0)],
         "support": [int((t == c).sum()) for c in labels],
         "n": int(len(t)),
+        "loss": loss_sum / max(len(t), 1),
         "_pred": p, "_true": t,
     }
 
@@ -274,6 +278,19 @@ def run_fold(cfg: dict) -> dict:
     crit = nn.CrossEntropyLoss(weight=class_weight,
                                label_smoothing=cfg.get("label_smoothing", 0.0))
 
+    # SWAD (Cha et al. 2021), as wisenn/modelA: a dense parameter average over the
+    # validation-loss valley replaces the best-val checkpoint. ViTs have no BatchNorm, so
+    # there is no BN update.
+    swad_cfg = cfg.get("swad") or {}
+    swad_on = bool(swad_cfg.get("enabled", False))
+    ck_steps = int(swad_cfg.get("checkpoint_steps", 100))
+    valley = (LossValley(int(swad_cfg.get("n_converge", 3)), int(swad_cfg.get("n_tolerance", 6)),
+                         float(swad_cfg.get("tolerance_ratio", 0.3))) if swad_on else None)
+    swad_dev = swad_cfg.get("device")
+    segment = ParameterAverage(swad_dev) if swad_on else None
+    swad_hist, global_step, stop = [], 0, False
+    total_steps = cfg["epochs"] * len(loaders["train"])
+
     best, best_state = {"macro_f1_present": -1.0}, None
     hist = []
     verbose = cfg.get("verbose", True)
@@ -310,6 +327,23 @@ def run_fold(cfg: dict) -> dict:
             seen += len(yb)
             # refresh=False: the bar redraws on its own schedule, not once per batch.
             bar.set_postfix_str(f"loss {total / seen:.3f}", refresh=False)
+            global_step += 1
+            if swad_on:
+                segment.update(model, global_step)
+                if global_step % ck_steps == 0 or global_step == total_steps:
+                    v = evaluate(model, loaders["val"], device, task.n_classes, amp)
+                    valley.update(segment, v["loss"])
+                    swad_hist.append({"step": global_step, "epoch": epoch, "val_loss": v["loss"],
+                                      "val_macro_f1_present": v["macro_f1_present"]})
+                    print(f"  SWAD step {global_step:5d}  val loss {v['loss']:.3f}  "
+                          f"macroF1(present) {v['macro_f1_present']:.3f}", flush=True)
+                    segment = ParameterAverage(swad_dev)
+                    model.train()
+                    if valley.dead:
+                        print(f"  SWAD valley ended at step {valley.average.end_step}; stop",
+                              flush=True)
+                        stop = True
+                        break
 
         val = evaluate(model, loaders["val"], device, task.n_classes, amp,
                        desc="val" if verbose else None)
@@ -325,7 +359,18 @@ def run_fold(cfg: dict) -> dict:
             print(f"  epoch {epoch:2d}  loss {hist[-1]['loss']:.3f}  "
                   f"val macroF1(present) {val['macro_f1_present']:.3f}  "
                   f"{fmt_secs(hist[-1]['seconds'])}", flush=True)
+        if stop:
+            break
 
+    averaging = None
+    if swad_on:
+        best_state = None
+        valley.finalize().copy_to(model)
+        averaging = valley.summary()
+        best = evaluate(model, loaders["val"], device, task.n_classes, amp)
+        print(f"SWAD average: steps {averaging['start_step']}-{averaging['end_step']} "
+              f"({averaging['n_averaged']} samples); val macroF1(present) "
+              f"{best['macro_f1_present']:.3f}", flush=True)
     # Restore the best-validation checkpoint before the held-out evaluation. 
     if best_state is not None:
         model.load_state_dict(best_state)
@@ -382,6 +427,7 @@ def run_fold(cfg: dict) -> dict:
         "test_per_camera": per_cam,
         "pred_file": str(pred_dir / f"{tag}.npz"),
         "history": hist,
+        **({"swad_history": swad_hist, "swad_averaging": averaging} if swad_on else {}),
         **lp,
         "config": {k: v for k, v in cfg.items() if not k.startswith("_")},
     }
@@ -448,7 +494,7 @@ def main() -> None:
                                  "log_dir": a.log_dir, "ckpt_dir": a.ckpt_dir})
     seed_list = [int(s) for s in a.seeds.split(",")] if a.seeds else [cfg["seed"]]
 
-    skip = {"test_per_class_f1", "test_support", "history", "test_per_camera"}
+    skip = {"test_per_class_f1", "test_support", "history", "test_per_camera", "swad_history"}
     scores = []
     for sd in seed_list:
         run_cfg = dict(cfg, seed=sd)
