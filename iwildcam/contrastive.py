@@ -2,6 +2,7 @@
 
     supcon:
       batches: camera        # or family
+      positives: all         # camera batches only: also same-camera crops (default other_camera)
       weight: 0.5
       tau: 0.1
 
@@ -12,8 +13,9 @@ Loss = cross-entropy + weight * SupCon (Khosla et al. 2020) on a small projectio
   4 species per family, 4 crops per species, from different cameras where possible);
 * camera: 8 train cameras with at least 2 species; for up to 4 species of each camera, 2 crops
   from that camera and 2 of the same species from other cameras; random crops fill the rest.
-  Positives must come from different cameras, so the background alone cannot make two crops
-  similar.
+  With `positives: other_camera` (the default, as the first B runs) a positive must come from
+  another camera, and a crop of the same species from the same camera counts as a negative;
+  with `positives: all` every crop of the same species is a positive.
 
 `cb_beta`: class weights from the effective number of samples (Cui et al. 2019), as in the
 teammates' code.
