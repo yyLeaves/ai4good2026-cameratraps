@@ -9,7 +9,8 @@ This follows the LossValley selection rule from Cha et al., *SWAD: Domain
 Generalization by Seeking Flat Minima* (NeurIPS 2021), while keeping the machinery
 independent of the model architecture and training loop.
 
-From wisenn/modelA/repo/iwildcam/swad.py (William), unchanged.
+From wisenn/modelA/repo/iwildcam/swad.py (William); ``update_bn`` added for models with
+BatchNorm, as ``update_bn`` in the SWAD code (khanrc/swad).
 """
 
 from __future__ import annotations
@@ -183,3 +184,34 @@ class LossValley:
             "converged": self.converged,
             "stopped_for_overfit": self.dead,
         }
+
+
+@torch.no_grad()
+def update_bn(model: nn.Module, loader, device, n_steps: int = 500, amp: bool = False,
+              amp_dtype: torch.dtype = torch.bfloat16) -> int:
+    """Re-estimate BatchNorm running statistics for the averaged weights.
+
+    The averaged parameters never produced the stored running statistics, so they are
+    reset and recomputed as a cumulative mean over ``n_steps`` training batches.  A model
+    without BatchNorm (a ViT), or whose BatchNorm stays in eval mode under ``model.train()``
+    (``freeze_bn``), is left unchanged.  Returns the number of batches used.
+    """
+    model.train()
+    bns = [m for m in model.modules()
+           if isinstance(m, nn.modules.batchnorm._BatchNorm) and m.training]
+    if not bns:
+        return 0
+    momenta = [m.momentum for m in bns]
+    for m in bns:
+        m.reset_running_stats()
+        m.momentum = None                   # cumulative mean over all batches seen
+    steps = 0
+    for xb, *_ in loader:
+        with torch.autocast("cuda", dtype=amp_dtype, enabled=amp):
+            model(xb.to(device, non_blocking=True))
+        steps += 1
+        if steps >= n_steps:
+            break
+    for m, momentum in zip(bns, momenta):
+        m.momentum = momentum
+    return steps

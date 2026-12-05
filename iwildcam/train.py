@@ -40,7 +40,7 @@ from .contrastive import BATCHES, cb_weights, projection_head, supcon
 from .data import (BackgroundSwapDataset, ImageDataset, build_transform, class_texts, crop_task,
                    image_dir_for, load_fold, load_task, make_loaders)
 from .models import build_model
-from .swad import LossValley, ParameterAverage
+from .swad import LossValley, ParameterAverage, update_bn
 from .train_utils import (JSONL, PRED_DIR, RESULTS, config_key, find_result, fmt_secs,
                           group_name, load_config, per_camera_scores, progress, run_key,
                           run_name, set_seed, tee_console, wandb_run)
@@ -279,8 +279,8 @@ def run_fold(cfg: dict) -> dict:
                                label_smoothing=cfg.get("label_smoothing", 0.0))
 
     # SWAD (Cha et al. 2021), as wisenn/modelA: a dense parameter average over the
-    # validation-loss valley replaces the best-val checkpoint. ViTs have no BatchNorm, so
-    # there is no BN update.
+    # validation-loss valley replaces the best-val checkpoint. BatchNorm statistics are then
+    # recomputed for the averaged weights (bn_update_steps training batches); ViTs have none.
     swad_cfg = cfg.get("swad") or {}
     swad_on = bool(swad_cfg.get("enabled", False))
     ck_steps = int(swad_cfg.get("checkpoint_steps", 100))
@@ -367,6 +367,9 @@ def run_fold(cfg: dict) -> dict:
         best_state = None
         valley.finalize().copy_to(model)
         averaging = valley.summary()
+        averaging["bn_update_batches"] = update_bn(model, loaders["train"], device,
+                                                   int(swad_cfg.get("bn_update_steps", 500)),
+                                                   amp, AMP_DTYPE)
         best = evaluate(model, loaders["val"], device, task.n_classes, amp)
         print(f"SWAD average: steps {averaging['start_step']}-{averaging['end_step']} "
               f"({averaging['n_averaged']} samples); val macroF1(present) "
