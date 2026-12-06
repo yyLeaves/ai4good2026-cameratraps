@@ -1,4 +1,4 @@
-# ft_crops_supcon_cam_dinov2_vitb14.yaml (SupCon B, positives from other cameras) with SWAD as in
+# ft_crops_supcon_cam_dinov2_vitb14.yaml (SupCon B) with SWAD as in
 # ft_crops_swad_dinov2_vitb14.yaml: the parameter average over the val-loss valley replaces
 # the best-val checkpoint.
 split: official_ood

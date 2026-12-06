@@ -1,4 +1,4 @@
-# ref_crops_supcon_cam_resnet50.yaml (SupCon B, positives from other cameras) with SWAD: the parameter
+# ref_crops_supcon_cam_resnet50.yaml (SupCon B) with SWAD: the parameter
 # average over the val-loss valley replaces the best-val checkpoint, then BatchNorm statistics
 # are recomputed on 500 training batches. A val checkpoint every 800 steps of 32 = 25,600 crops,
 # as the ViT-B SWAD runs (200 steps of 128).

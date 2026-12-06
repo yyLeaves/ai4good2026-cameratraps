@@ -312,8 +312,7 @@ def run_fold(cfg: dict) -> dict:
                     feats = model.features(xc)
                     part = crit(model.logits(feats), yc)
                     if con:
-                        cam = (dc if con["batches"] == "camera"
-                               and con.get("positives", "other_camera") == "other_camera" else None)
+                        cam = dc if con["batches"] == "camera" else None
                         part = part + con["weight"] * supcon(proj(feats), yc, con["tau"], cam)
                     part = part * (len(yc) / len(yb))
                 part.backward()
